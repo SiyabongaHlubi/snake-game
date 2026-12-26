@@ -43,19 +43,16 @@ DARK_GRAY = (30, 30, 30)
 YELLOW = (255, 200, 0)
 ORANGE = (255, 140, 0)
 
-# --- Initialize Pygame ---
-pygame.init()
-
-# Make screen resolution adjustable
-screen = pygame.display.set_mode((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.RESIZABLE)
-pygame.display.set_caption("Snake Game")
-
-clock = pygame.time.Clock()
-
-# --- Fonts ---
-font_title = pygame.font.SysFont("arial", 36, bold=True)
-font_score = pygame.font.SysFont("arial", 20)
-font_small = pygame.font.SysFont("arial", 16)
+# Initialize the display only when running the game.
+def init_pygame():
+    global screen, clock, font_title, font_score, font_small
+    pygame.init()
+    screen = pygame.display.set_mode((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.RESIZABLE)
+    pygame.display.set_caption("Snake Game")
+    clock = pygame.time.Clock()
+    font_title = pygame.font.SysFont("arial", 36, bold=True)
+    font_score = pygame.font.SysFont("arial", 20)
+    font_small = pygame.font.SysFont("arial", 16)
 
 # --- Difficulty Settings ---
 DIFFICULTIES = {
@@ -102,10 +99,13 @@ class HighScoreManager:
         if os.path.exists(self.filepath):
             try:
                 with open(self.filepath, "r") as f:
-                    return json.load(f)
-            except (json.JSONDecodeError, IOError):
-                return {}
-        return {"Easy": 0, "Normal": 0, "Hard": 0}
+                    data = json.load(f)
+                    if isinstance(data, dict):
+                        return {level: data[level] if type(data.get(level)) is int and data[level] >= 0 else 0
+                                for level in DIFFICULTIES}
+            except (json.JSONDecodeError, UnicodeDecodeError, IOError):
+                pass
+        return {level: 0 for level in DIFFICULTIES}
 
     def save_scores(self):
         """Save high scores to file."""
@@ -114,7 +114,7 @@ class HighScoreManager:
 
     def update_score(self, difficulty, score):
         """Update high score if current score is higher."""
-        if self.scores[difficulty] < score:
+        if self.scores.get(difficulty, 0) < score:
             self.scores[difficulty] = score
             self.save_scores()
 
@@ -124,7 +124,8 @@ class SnakeGame:
         self.state = "menu"  # menu, playing, game_over, settings, paused
         self.menu_selected_difficulty_index = 1  # Default to Normal (0=Easy, 1=Normal, 2=Hard)
         self.menu_selected_background_index = 0  # Default to Black (0=Black, 1=Dark Blue, 2=Purple, 3=Dark Gray)
-        self.menu_selected_main_index = 0  # Main menu selection (0=Difficulty, 1=Background, 2=Settings, 3=Quit)
+        self.menu_selected_main_index = 0  # Start, Settings, Quit
+        self.difficulty = "Normal"
         self.background_color = BLACK
         
         # Settings
@@ -136,10 +137,6 @@ class SnakeGame:
 
     def reset(self):
         """Reset the snake, food, and score."""
-        # Set background color from menu selection
-        background_names = list(BACKGROUNDS.keys())
-        self.background_color = BACKGROUNDS[background_names[self.menu_selected_background_index]]
-        
         self.snake = [{"x": 5, "y": 5}, {"x": 4, "y": 5}, {"x": 3, "y": 5}]  # Initial snake
         self.direction = {"x": 1, "y": 0}  # Moving right
         self.next_direction = {"x": 1, "y": 0}
@@ -190,8 +187,6 @@ class SnakeGame:
                         self.menu_selected_main_index = (self.menu_selected_main_index + 1) % 3
                     elif event.key == pygame.K_RETURN:
                         if self.menu_selected_main_index == 0:  # Start Game
-                            difficulties = list(DIFFICULTIES.keys())
-                            self.difficulty = difficulties[self.menu_selected_difficulty_index]
                             self.reset()
                             self.state = "playing"
                         elif self.menu_selected_main_index == 1:  # Settings
@@ -250,20 +245,13 @@ class SnakeGame:
                         return False  # Quit game
 
                 elif self.state == "playing":
-                    if event.key in (pygame.K_q, pygame.K_ESCAPE):
-                        self.state = "menu"  # Return to menu instead of quitting
-                    elif event.key == pygame.K_p:
-                        self.state = "paused"  # Pause game
-
-                elif self.state == "paused":
-                    if event.key == pygame.K_p:
-                        self.state = "playing"  # Resume game
+                    if event.key == pygame.K_q:
+                        return False
                     elif event.key == pygame.K_ESCAPE:
-                        self.state = "menu"  # Return to menu
-
-                elif self.state == "playing" and not self.game_over:
-                    # Game controls
-                    if self.direction["y"] == 0 and event.key in (pygame.K_UP, pygame.K_w):
+                        self.state = "menu"
+                    elif event.key == pygame.K_p:
+                        self.state = "paused"
+                    elif not self.game_over and self.direction["y"] == 0 and event.key in (pygame.K_UP, pygame.K_w):
                         self.next_direction = {"x": 0, "y": -1}
 
                     elif self.direction["y"] == 0 and event.key in (pygame.K_DOWN, pygame.K_s):
@@ -274,7 +262,15 @@ class SnakeGame:
 
                     elif self.direction["x"] == 0 and event.key in (pygame.K_RIGHT, pygame.K_d):
                         self.next_direction = {"x": 1, "y": 0}
-        
+
+                elif self.state == "paused":
+                    if event.key == pygame.K_p:
+                        self.state = "playing"
+                    elif event.key == pygame.K_ESCAPE:
+                        self.state = "menu"
+                    elif event.key == pygame.K_q:
+                        return False
+
         return True  # Continue running
 
     def update(self):
@@ -325,93 +321,27 @@ class SnakeGame:
         title = font_title.render("🐍 Snake Game", True, WHITE)
         screen.blit(title, (SCREEN_WIDTH // 2 - title.get_width() // 2, SCREEN_HEIGHT // 6))
 
-        # Draw difficulty selection
-        diff_color = (100, 200, 150) if self.menu_section == "difficulty" else WHITE
-        diff_text = font_score.render("Select Difficulty:", True, diff_color)
-        screen.blit(diff_text, (SCREEN_WIDTH // 2 - diff_text.get_width() // 2, SCREEN_HEIGHT // 6 + 50))
+        self.draw_options(["Start game", "Settings", "Quit"], self.menu_selected_main_index,
+                          "Up/Down or W/S: Select • Enter: Confirm • Q/Esc: Quit")
 
-        # Draw difficulty buttons
-        button_height = 40
-        start_y = SCREEN_HEIGHT // 6 + 90
-
-        for i, (difficulty, settings) in enumerate(DIFFICULTIES.items()):
-            x = SCREEN_WIDTH // 2 - 160
-            y = start_y + i * (button_height + 10)
-
-            # Button background
-            if i == self.menu_selected_difficulty_index:
-                pygame.draw.rect(screen, (100, 200, 150), (x, y, 320, button_height))
-            else:
-                pygame.draw.rect(screen, BLUE, (x, y, 320, button_height))
-
-            # Button text
-            diff_text = font_score.render(difficulty, True, WHITE)
-            screen.blit(diff_text, (x + 10, y + 5))
-
-        # Draw background selection
-        bg_color = (100, 200, 150) if self.menu_section == "background" else WHITE
-        bg_text = font_score.render("Select Background:", True, bg_color)
-        screen.blit(bg_text, (SCREEN_WIDTH // 2 - bg_text.get_width() // 2, start_y + 4 * (button_height + 10) + 20))
-
-        bg_start_y = start_y + 4 * (button_height + 10) + 60
-        for i, (bg_name, bg_color) in enumerate(BACKGROUNDS.items()):
-            x = SCREEN_WIDTH // 2 - 160
-            y = bg_start_y + i * (button_height + 10)
-
-            # Button background with actual color preview
-            if i == self.menu_selected_background_index:
-                pygame.draw.rect(screen, (100, 200, 150), (x, y, 320, button_height))
-                pygame.draw.rect(screen, bg_color, (x + 2, y + 2, 60, button_height - 4))
-            else:
-                pygame.draw.rect(screen, bg_color, (x, y, 320, button_height))
-                pygame.draw.rect(screen, WHITE, (x, y, 320, button_height), 2)
-
-            # Button text
-            text_color = WHITE if i == self.menu_selected_background_index else WHITE
-            bg_label = font_score.render(bg_name, True, text_color)
-            screen.blit(bg_label, (x + 70, y + 5))
-
-        # Draw settings selection
-        settings_color = (100, 200, 150) if self.menu_section == "settings" else WHITE
-        settings_text = font_score.render("Settings (Enter to toggle):", True, settings_color)
-        screen.blit(settings_text, (SCREEN_WIDTH // 2 - settings_text.get_width() // 2, bg_start_y + 4 * (button_height + 10) + 20))
-
-        settings_start_y = bg_start_y + 4 * (button_height + 10) + 60
-        # Get current snake color name
-        snake_color_name = "Green"
-        color_palette = COLORBLIND_COLORS if self.colorblind_mode else SNAKE_COLORS
-        for name, color in color_palette.items():
-            if color == self.snake_color:
-                snake_color_name = name
-                break
-        
-        settings_options = [
-            f"Snake Color: {snake_color_name}",
-            f"Sound: {'On' if self.sound_enabled else 'Off'}",
-            f"Grid: {'On' if self.show_grid else 'Off'}",
-            f"Colorblind Mode: {'On' if self.colorblind_mode else 'Off'}",
-        ]
-        
-        for i, option in enumerate(settings_options):
-            x = SCREEN_WIDTH // 2 - 160
-            y = settings_start_y + i * (button_height + 10)
-
-            # Button background
-            if i == self.menu_selected_setting_index:
-                pygame.draw.rect(screen, (100, 200, 150), (x, y, 320, button_height))
-            else:
-                pygame.draw.rect(screen, BLUE, (x, y, 320, button_height))
-
-            # Button text
-            option_label = font_score.render(option, True, WHITE)
-            screen.blit(option_label, (x + 10, y + 5))
-
-        # Instructions
-        inst_text = font_small.render("TAB: Switch Section • Arrow Keys: Select • Enter: Start/Toggle • Q/ESC: Quit", True, GRAY)
-        screen.blit(inst_text, (SCREEN_WIDTH // 2 - inst_text.get_width() // 2, SCREEN_HEIGHT - 40))
-
+    def draw_options(self, options, selection, instructions):
+        for i, option in enumerate(options):
+            text = font_score.render(option, True, YELLOW if i == selection else WHITE)
+            screen.blit(text, (SCREEN_WIDTH // 2 - text.get_width() // 2, SCREEN_HEIGHT // 3 + i * 45))
+        footer = font_small.render(instructions, True, GRAY)
+        screen.blit(footer, (SCREEN_WIDTH // 2 - footer.get_width() // 2, SCREEN_HEIGHT - 40))
         pygame.display.flip()
         clock.tick(30)
+
+    def draw_settings(self):
+        screen.fill(BLACK)
+        background = next(name for name, color in BACKGROUNDS.items() if color == self.background_color)
+        palette = COLORBLIND_COLORS if self.colorblind_mode else SNAKE_COLORS
+        snake_color = next((name for name, color in palette.items() if color == self.snake_color), "Custom")
+        self.draw_options([f"Difficulty: {self.difficulty}", f"Background: {background}",
+                           f"Snake Color: {snake_color}", f"Sound: {'On' if self.sound_enabled else 'Off'}",
+                           f"Grid: {'On' if self.show_grid else 'Off'}", f"Colorblind Mode: {'On' if self.colorblind_mode else 'Off'}"],
+                          self.menu_selected_setting_index, "Up/Down: Select • Enter: Change • Esc: Menu")
 
     def draw_paused(self):
         """Draw the pause screen."""
@@ -549,8 +479,17 @@ class SnakeGame:
                     break
                 self.draw_menu()
 
+            elif self.state == "settings":
+                if not self.handle_input():
+                    break
+                if self.state == "settings":
+                    self.draw_settings()
+
             elif self.state == "playing":
-                self.handle_input()
+                if not self.handle_input():
+                    break
+                if self.state != "playing":
+                    continue
                 self.update()
                 self.draw()
                 
@@ -566,19 +505,23 @@ class SnakeGame:
                 # Show game over screen and wait for restart
                 if not self.handle_input():
                     break
-                self.draw()
+                if self.state == "game_over":
+                    self.draw()
+                    clock.tick(30)
 
             elif self.state == "paused":
                 # Show pause screen
                 if not self.handle_input():
                     break
-                self.draw_paused()
+                if self.state == "paused":
+                    self.draw_paused()
 
         pygame.quit()
 
 
 # --- Run the Game ---
 if __name__ == "__main__":
+    init_pygame()
     game = SnakeGame()
     game.running = True
 
